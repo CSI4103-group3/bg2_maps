@@ -1,0 +1,14 @@
+# Example configuration for the BG2 map tool.
+# Copy to config.toml (same directory) and adjust; config.toml is git-ignored.
+# All keys are optional — built-in defaults apply when they are absent.
+
+[game]
+# Absolute path to a BG2 EE install (read-only; must contain chitin.key).
+# Precedence: --install flag > $BG2_INSTALL > this value.
+install = "/path/to/Baldur's Gate II Enhanced Edition"
+
+[paths]
+# Default output directories. Relative paths resolve against the directory
+# containing this file.
+maps_dir = "maps"   # default for `bg2maps extract-all --out`
+runs_dir = "runs"   # gridpath run files (annotated.png, route.json, results.json)

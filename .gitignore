@@ -1,0 +1,32 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+
+# uv / virtual environment
+.venv/
+
+# Local configuration (machine-specific paths; see config.example.toml)
+config.toml
+
+# Generated output: map cache + run artifacts. Kept (tracked): the wiki name
+# table and the per-area curated tag files; everything else is regenerated.
+maps/*.md
+maps/*.json
+!maps/area_names.json
+maps/*/*
+!maps/*/tags.json
+runs/
+
+# Reference checkouts used during development (IE formats, GemRB engine);
+# not part of the build — re-clone from GitHub if missing. The README is kept.
+.references/*
+!.references/README.md
+
+# Qwen Code session state
+.qwen/
+
+# Local development notes
+TODO.md

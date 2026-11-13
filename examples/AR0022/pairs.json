@@ -1,0 +1,9 @@
+{
+  "pairs": [
+    {
+      "id": "inn-crossing",
+      "start": [36, 9],
+      "goal": [29, 62]
+    }
+  ]
+}

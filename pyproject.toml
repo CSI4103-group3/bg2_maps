@@ -1,0 +1,56 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "bg2-maps-tool"
+version = "0.1.0"
+description = "BG2 map extraction and grid pathfinding/simulation tool (CSI4103 project)"
+readme = "README.md"
+requires-python = ">=3.14"
+dependencies = [
+    "numpy>=1.26",
+    "pillow>=10.0",
+    "matplotlib>=3.8",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "ruff>=0.5",
+    "basedpyright>=1.0",
+]
+
+[project.scripts]
+bg2maps = "bg2maps.__main__:main"
+gridpath = "gridpath.__main__:main"
+
+[tool.setuptools.packages.find]
+include = ["bg2maps*", "gridpath*"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py314"
+# NOTE: setting `exclude` replaces ruff's defaults, so .venv must be listed here.
+# .references/ holds third-party dev checkouts (GemRB, NearInfinity) — never lint them.
+exclude = [".qwen", ".references", ".venv"]
+
+[tool.ruff.lint]
+# Stricter than the default (E4/E7/E9/F): full pycodestyle (E/W), isort (I),
+# pyupgrade (UP), bugbear (B), simplifications (SIM/C4), ruff extras (RUF),
+# and pytest style (PT).
+select = ["E", "W", "F", "I", "UP", "B", "SIM", "C4", "RUF", "PT"]
+
+[tool.basedpyright]
+typeCheckingMode = "standard"
+# argparse.Namespace attributes and json.loads results are untyped at the
+# boundary; Any is used deliberately there (e.g. CLI args, JSON documents).
+reportAny = "none"
+reportExplicitAny = "none"
+# matplotlib's Axes is only partially typed upstream; all first-party member
+# access in this project is fully annotated.
+reportUnknownMemberType = "none"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

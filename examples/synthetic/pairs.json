@@ -1,0 +1,19 @@
+{
+  "pairs": [
+    {
+      "id": "across",
+      "start": [2, 2],
+      "goal": [45, 28]
+    },
+    {
+      "id": "around-pond",
+      "start": [36, 8],
+      "goal": [45, 8]
+    },
+    {
+      "id": "swamp-crossing",
+      "start": [10, 16],
+      "goal": [24, 16]
+    }
+  ]
+}
