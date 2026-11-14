@@ -18,7 +18,9 @@ Nothing in `gridpath/` knows about Infinity Engine files, and nothing in
 so either side can be extended or reused independently (e.g. new agents or new
 game sources plug into `gridpath`; other BG2 resource types plug into `bg2maps`).
 
-![BioWare is closing down](media/images/bioware_is_closing_down.webp)
+<p align="center">
+<img src="media/images/bioware_is_closing_down.webp" alt="BioWare is closing down" width="300">
+</p>
 
 This repo was started on **2026-10-21** — the day BioWare was officially shut
 down. A small tribute to the studio behind *Baldur's Gate II*.
