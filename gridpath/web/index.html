@@ -12,7 +12,17 @@
   <a id="brand" href="#/">BG2&nbsp;<span>gridpath viewer</span></a>
   <div id="map-title"></div>
   <div id="status"></div>
-  <button id="theme-toggle" title="play / pause the BG2 theme">&#9835;</button>
+  <div id="theme-wrap">
+    <button id="theme-toggle" title="theme player">&#9835;</button>
+    <div id="theme-player" hidden>
+      <div class="theme-title">Shadows of Amn</div>
+      <div class="theme-row">
+        <button id="theme-play" title="play / pause">&#9654;</button>
+        <input id="theme-seek" type="range" min="0" max="100" step="0.1" value="0" aria-label="seek in track">
+      </div>
+      <div class="theme-time" id="theme-time">0:00 / 0:00</div>
+    </div>
+  </div>
 </header>
 
 <main id="browse-view">
@@ -61,6 +71,7 @@
       </div>
       <div class="btn-row">
         <label class="chk"><input type="checkbox" id="show-walkable" checked> walkability overlay</label>
+        <label class="chk"><input type="checkbox" id="show-anim" checked> search animation</label>
       </div>
     </section>
 
@@ -96,7 +107,28 @@
         <thead><tr><th>algorithm</th><th class="num">length</th><th class="num">time ms</th><th>nodes / notes</th></tr></thead>
         <tbody></tbody>
       </table>
-      <p class="hint">Bold = best at display precision (ties included). Hover a row to highlight its route.</p>
+      <div id="anim-bar" hidden>
+        <button id="anim-play" title="play / pause">&#9654;</button>
+        <button id="anim-restart" title="restart from the first expansion">&#8634;</button>
+        <button id="anim-reset" title="back to the default view: stop the animation, clear the explored overlay, show every route again">reset</button>
+        <select id="anim-speed" title="animation speed">
+          <option value="1">1 step/s</option>
+          <option value="2">2 steps/s</option>
+          <option value="5">5 steps/s</option>
+          <option value="10">10 steps/s</option>
+          <option value="25">25 steps/s</option>
+          <option value="60">60 steps/s</option>
+          <option value="auto" selected>auto (&asymp;6 s)</option>
+          <option value="custom">duration&hellip;</option>
+        </select>
+        <input id="anim-duration" type="number" min="1" max="3600" step="1" value="10" hidden
+               title="playback duration in seconds (with &lsquo;duration…&rsquo; selected)">
+        <label class="chk"><input type="checkbox" id="anim-solo"> hide others</label>
+        <span id="anim-progress"></span>
+        <button id="anim-export" title="record the full animation at the selected speed and download it as a WebM video (other routes hidden, ends on the revealed path)">Export video</button>
+      </div>
+      <p class="hint">Bold = best at display precision (ties included). Hover a row to highlight its route.
+      &#9654; plays that algorithm's search: dark cells are expanded, amber is the frontier.</p>
     </section>
   </aside>
 </main>

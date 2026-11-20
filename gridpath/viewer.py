@@ -240,6 +240,9 @@ def api_search(state: ViewerState, body: dict[str, object]) -> dict[str, Any]:
             f"unknown algorithm(s): {', '.join(unknown)}; use one of {', '.join(KNOWN_ALGORITHMS)}"
         )
 
+    # Optional per-step expansion log (search-process animation in the browser).
+    include_expansion = bool(body.get("expansion", False))
+
     raw_blockers = body.get("blockers") or []
     if not isinstance(raw_blockers, list):
         raise ValueError(f"expected a list of [x, y] cells for blockers, got {raw_blockers!r}")
@@ -264,6 +267,10 @@ def api_search(state: ViewerState, body: dict[str, object]) -> dict[str, Any]:
             row["path_length"] = waypoint_cost(r.path)
             row["nodes_expanded"] = r.nodes_expanded
             row["wall_time_ms"] = r.wall_time_s * 1000.0
+            if include_expansion:
+                # Cells in expansion order — the browser replays this to animate
+                # the search (frontier is derived client-side from neighbours).
+                row["expansion"] = [list(c) for c in r.explored]
         else:
             row["error"] = r.error
         routes_doc.append(row)
@@ -383,7 +390,31 @@ def make_handler(state: ViewerState) -> type[BaseHTTPRequestHandler]:
             if not path.is_file():
                 self._error(404, f"missing {path.name}")
                 return
-            self._send_bytes(200, content_type, path.read_bytes())
+            data = path.read_bytes()
+            # Media seeking (audio/video) issues Range requests; without 206
+            # support the browser restarts the resource from byte 0 on every
+            # seek. Single "bytes=start-end" only — anything else gets the file.
+            m = re.match(r"bytes=(\d+)-(\d*)", self.headers.get("Range") or "")
+            if not m:
+                self._send_bytes(200, content_type, data)
+                return
+            start = int(m.group(1))
+            end = min(int(m.group(2)), len(data) - 1) if m.group(2) else len(data) - 1
+            if start >= len(data) or start > end:
+                self.send_response(416)
+                self.send_header("Content-Range", f"bytes */{len(data)}")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            chunk = data[start : end + 1]
+            self.send_response(206)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Range", f"bytes {start}-{end}/{len(data)}")
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("Content-Length", str(len(chunk)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(chunk)
 
         # -- routing -----------------------------------------------------------
 

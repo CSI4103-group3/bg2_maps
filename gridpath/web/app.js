@@ -144,6 +144,7 @@ async function openMap(code) {
   S.start = null; S.goal = null; S.blockers = []; S.routes = null; S.hover = null;
   S.highlight = -1; S.hidden.clear(); S.bg = null; walkCv = null;
   hist.undo.length = 0; hist.redo.length = 0;
+  stopAnim(); // a new map invalidates any running search animation
   updateEndpointLabels();
   clearResults();
   setStatus(`loading ${code}…`);
@@ -395,28 +396,86 @@ function draw() {
   const csx = d.cell_size_px[0], csy = d.cell_size_px[1];
   const lw = (px) => px / cam.scale; // constant on-screen width, in world units
 
+  // Search animation layers: expanded (closed) cells + current frontier.
+  if (anim.route >= 0 && closedCv) {
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(closedCv, 0, 0, W, H);
+    ctx.drawImage(frontierCv, 0, 0, W, H);
+    ctx.imageSmoothingEnabled = true;
+    if (anim.step > 0 && anim.step < anim.total) { // outline the cell being expanded now
+      const [cx, cy] = S.routes.routes[anim.route].expansion[anim.step - 1];
+      ctx.strokeStyle = "#fff";
+      ctx.lineWidth = lw(2);
+      ctx.strokeRect(cx * csx + 0.5, cy * csy + 0.5, Math.max(1, csx - 1), Math.max(1, csy - 1));
+    }
+  }
+
   if (S.routes) {
+    // Same lane scheme as the CLI renderer (visualize.annotate_multi_search):
+    // routes are ordered longest-first into lanes and each shifted perpendicular
+    // to its start-goal direction, so no route can hide under another — agreeing
+    // routes read as tight parallel lines. Two passes (all halos, then all
+    // lines) keep crossings clean. The gap is constant on screen at any zoom.
+    const gap = lw(4);
+    // Solo mode: only the animating route is drawn — always while exporting
+    // (a clean per-algorithm video), or on demand via the "hide others" box.
+    const solo = anim.route >= 0 && (anim.solo || anim.exporting);
+    const vis = [];
     for (let i = 0; i < S.routes.routes.length; i++) {
       const r = S.routes.routes[i];
       if (!r.success || !r.path || !r.path.length || S.hidden.has(i)) continue;
-      const pts = r.path.map(([x, y]) => [(x + 0.5) * csx, (y + 0.5) * csy]);
+      if (solo && i !== anim.route) continue;
+      if (i === anim.route && anim.step < anim.total) continue; // path appears when the search finishes
+      vis.push({ i, pts: r.path.map(([x, y]) => [(x + 0.5) * csx, (y + 0.5) * csy]) });
+    }
+    if (vis.length) {
+      const plen = (p) => {
+        let s = 0;
+        for (let j = 1; j < p.length; j++) s += Math.hypot(p[j][0] - p[j - 1][0], p[j][1] - p[j - 1][1]);
+        return s;
+      };
+      const lanePts = vis
+        .map((v) => ({ ...v, len: plen(v.pts) }))
+        .sort((a, b) => b.len - a.len)
+        .map(({ i, pts }, lane) => {
+          let ox = 0;
+          let oy = 0;
+          if (lane > 0) {
+            const dx = pts[pts.length - 1][0] - pts[0][0];
+            const dy = pts[pts.length - 1][1] - pts[0][1];
+            const L = Math.hypot(dx, dy);
+            if (L > 0) {
+              ox = (-dy / L) * gap * lane;
+              oy = (dx / L) * gap * lane;
+            }
+          }
+          return { i, pts: pts.map(([x, y]) => [x + ox, y + oy]) };
+        });
+      const trace = (p) => {
+        ctx.beginPath();
+        for (let j = 0; j < p.length; j++) {
+          if (j) ctx.lineTo(p[j][0], p[j][1]);
+          else ctx.moveTo(p[j][0], p[j][1]);
+        }
+      };
       ctx.lineJoin = "round";
       ctx.lineCap = "round";
-      ctx.beginPath();
-      for (let j = 0; j < pts.length; j++) {
-        if (j) ctx.lineTo(pts[j][0], pts[j][1]);
-        else ctx.moveTo(pts[j][0], pts[j][1]);
+      for (let pass = 0; pass < 2; pass++) {
+        for (const { i, pts } of lanePts) {
+          // Non-highlighted routes go near-invisible so the hovered one reads clean.
+          const dimmed = S.highlight >= 0 && S.highlight !== i;
+          ctx.globalAlpha = dimmed ? 0.07 : 1;
+          trace(pts);
+          if (pass === 0) {
+            ctx.strokeStyle = "rgba(0,0,0,0.75)";
+            ctx.lineWidth = lw(4.5);
+          } else {
+            ctx.strokeStyle = colorFor(i);
+            ctx.lineWidth = lw(2.5);
+          }
+          ctx.stroke();
+        }
       }
-      // Non-highlighted routes go near-invisible so the hovered one reads clean,
-      // even where it crosses another route.
-      const dimmed = S.highlight >= 0 && S.highlight !== i;
-      if (dimmed) ctx.globalAlpha = 0.07;
-      ctx.strokeStyle = "rgba(0,0,0,0.75)";
-      ctx.lineWidth = lw(4.5);
-      ctx.stroke();
-      ctx.strokeStyle = colorFor(i);
-      ctx.lineWidth = lw(2.5);
-      ctx.stroke();
       ctx.globalAlpha = 1;
     }
   }
@@ -719,11 +778,13 @@ $("run").onclick = async () => {
       heuristic: S.heuristic,
       inflation: S.inflation,
       blockers: S.blockers,
+      expansion: true, // per-step expansion log for the search animation
     });
     // the server echoes back the endpoints it actually used (auto-pick included)
     S.start = S.routes.start;
     S.goal = S.routes.goal;
     updateEndpointLabels();
+    stopAnim();
     drawResults();
     draw();
     const ok = S.routes.routes.filter((r) => r.success).length;
@@ -780,6 +841,18 @@ function drawResults() {
     chip.className = "swatch";
     chip.style.background = colorFor(i);
     tdName.append(vis, chip, document.createTextNode(" " + (S.algoNames[r.algorithm] || r.algorithm)));
+    if (r.success && r.expansion && $("show-anim").checked) {
+      const play = document.createElement("button");
+      play.className = "mini";
+      play.textContent = "\u25B6";
+      play.title = "play this algorithm's search animation";
+      play.onclick = () => {
+        if (anim.exporting) return; // an export owns the animation until it finishes
+        if (anim.route === i && anim.playing) pauseAnim();
+        else startAnim(i);
+      };
+      tdName.appendChild(play);
+    }
     tr.appendChild(tdName);
     if (r.success) {
       const lenS = r.path_length.toFixed(1);
@@ -798,7 +871,269 @@ function drawResults() {
   });
 }
 
-$("clear-routes").onclick = () => { S.routes = null; S.highlight = -1; clearResults(); draw(); setStatus(""); };
+$("clear-routes").onclick = () => { stopAnim(); S.routes = null; S.highlight = -1; clearResults(); draw(); setStatus(""); };
+
+// ---------------------------------------------------------------------------
+// search-process animation (5h)
+//
+// Replays the server's per-step expansion log: dark cells are expanded
+// (closed), amber is the current frontier. The frontier is derived
+// client-side — every algorithm pushes each non-closed walkable neighbour of
+// the expanded cell (same corner rule as MovementModel.neighbors) — so only
+// the expansion ORDER needs to come from the engine.
+// ---------------------------------------------------------------------------
+
+const anim = { route: -1, step: 0, playing: false, exporting: false, speed: "auto", solo: false, events: null, total: 0, recorder: null, stream: null, gen: 0, holdUntil: 0 };
+let closedCv = null; // 1px/cell offscreen canvas, stamped incrementally
+let frontierCv = null;
+let frontierMark = null;
+let animAcc = 0;
+let animLast = 0;
+
+const ANIM_CLOSED = "rgba(30, 64, 128, 0.75)";
+const ANIM_FRONTIER = "rgba(255, 193, 7, 0.9)";
+const ANIM_END_HOLD_MS = 2500; // hold the finished frame so the revealed path lands in exported videos
+
+function animSpeedPerSec() {
+  if (anim.speed === "auto" || anim.speed === "custom") {
+    const secs = anim.speed === "custom" ? Math.max(1, parseInt($("anim-duration").value, 10) || 6) : 6;
+    return Math.min(4000, Math.max(1, Math.round(anim.total / secs)));
+  }
+  return parseInt(anim.speed, 10);
+}
+
+// events[k] = frontier cells first discovered when expansion k happens.
+function buildAnimEvents(routeIdx) {
+  const d = S.mapDoc;
+  const r = S.routes.routes[routeIdx];
+  const conn = S.routes.connectivity;
+  // Walkability exactly as the search saw it: original map minus this run's blockers.
+  const walk = new Uint8Array(S.walk);
+  for (const [x, y] of S.routes.blockers || []) walk[y * d.width + x] = 0;
+  const closed = new Uint8Array(d.width * d.height);
+  const events = [];
+  for (const [x, y] of r.expansion) {
+    closed[y * d.width + x] = 1;
+    const frontier = [];
+    for (let ny = y - 1; ny <= y + 1; ny++) {
+      for (let nx = x - 1; nx <= x + 1; nx++) {
+        if (nx === x && ny === y) continue;
+        const diag = nx !== x && ny !== y;
+        if (conn === 4 && diag) continue;
+        if (nx < 0 || ny < 0 || nx >= d.width || ny >= d.height) continue;
+        if (diag && !(walk[y * d.width + nx] && walk[ny * d.width + x])) continue; // corner rule
+        const j = ny * d.width + nx;
+        if (!walk[j] || closed[j]) continue;
+        frontier.push([nx, ny]);
+      }
+    }
+    events.push(frontier);
+  }
+  return events;
+}
+
+function resetAnimCanvases() {
+  const d = S.mapDoc;
+  closedCv = document.createElement("canvas");
+  closedCv.width = d.width;
+  closedCv.height = d.height;
+  closedCv.getContext("2d").fillStyle = ANIM_CLOSED;
+  frontierCv = document.createElement("canvas");
+  frontierCv.width = d.width;
+  frontierCv.height = d.height;
+  frontierCv.getContext("2d").fillStyle = ANIM_FRONTIER;
+  frontierMark = new Uint8Array(d.width * d.height);
+}
+
+function dropRecorder() {
+  if (anim.recorder) {
+    anim.recorder.onstop = null; // never download an abandoned export
+    anim.recorder.stop();
+    anim.recorder = null;
+  }
+  if (anim.stream) { // release the canvas capture
+    for (const t of anim.stream.getTracks()) t.stop();
+    anim.stream = null;
+  }
+}
+
+function startAnim(routeIdx) {
+  const r = S.routes && S.routes.routes[routeIdx];
+  if (!r || !r.success || !r.expansion || !r.expansion.length) return;
+  dropRecorder(); // abandon a stale export without downloading it
+  anim.route = routeIdx;
+  anim.step = 0;
+  anim.events = buildAnimEvents(routeIdx);
+  anim.total = r.expansion.length;
+  anim.playing = true;
+  animAcc = 0;
+  animLast = 0;
+  anim.gen++; // invalidate any stale animation frame chain
+  resetAnimCanvases();
+  paintAnimBar();
+  draw();
+  scheduleAnimTick();
+}
+
+function scheduleAnimTick() {
+  const g = anim.gen;
+  requestAnimationFrame((ts) => { if (g === anim.gen) animTick(ts); });
+}
+
+function pauseAnim() {
+  anim.playing = false;
+  paintAnimBar();
+}
+
+function stopAnim() {
+  dropRecorder(); // suppress the download from a cancelled export
+  anim.route = -1;
+  anim.step = 0;
+  anim.playing = false;
+  anim.exporting = false;
+  anim.events = null;
+  anim.total = 0;
+  anim.holdUntil = 0;
+  closedCv = null;
+  frontierCv = null;
+  paintAnimBar();
+}
+
+function advanceAnim(n) {
+  const d = S.mapDoc;
+  const r = S.routes.routes[anim.route];
+  const cc = closedCv.getContext("2d");
+  const fc = frontierCv.getContext("2d");
+  for (let k = 0; k < n; k++) {
+    const s = anim.step++;
+    const [x, y] = r.expansion[s];
+    const i = y * d.width + x;
+    if (frontierMark[i]) { // leaving the frontier as it gets expanded
+      fc.clearRect(x, y, 1, 1);
+      frontierMark[i] = 0;
+    }
+    cc.fillRect(x, y, 1, 1);
+    for (const [fx, fy] of anim.events[s]) {
+      const fj = fy * d.width + fx;
+      if (!frontierMark[fj]) {
+        fc.fillRect(fx, fy, 1, 1);
+        frontierMark[fj] = 1;
+      }
+    }
+  }
+  paintAnimBar();
+}
+
+function finishAnim() {
+  anim.playing = false;
+  animLast = 0;
+  paintAnimBar();
+  // The explored nodes stay visible — the revealed route is drawn on top of them.
+  draw();
+  if (anim.exporting && anim.recorder) {
+    anim.holdUntil = performance.now() + ANIM_END_HOLD_MS; // keep capturing the finished frame
+    scheduleAnimTick();
+  }
+}
+
+function animTick(ts) {
+  if (anim.route < 0) return;
+  if (!anim.playing) {
+    // End-hold after an exported search finishes: keep recording the revealed
+    // route until ANIM_END_HOLD_MS elapses, then stop (onstop downloads it).
+    // captureStream only emits frames when the canvas content changes, so each
+    // hold tick redraws AND explicitly requests a frame from the stream.
+    if (anim.exporting && anim.recorder) {
+      if (ts >= anim.holdUntil) anim.recorder.stop();
+      else {
+        draw();
+        if (anim.stream) for (const t of anim.stream.getTracks()) if (typeof t.requestFrame === "function") t.requestFrame();
+        scheduleAnimTick();
+      }
+    }
+    return;
+  }
+  if (!animLast) animLast = ts;
+  const dt = Math.min(0.25, (ts - animLast) / 1000); // clamp tab-switch gaps
+  animLast = ts;
+  animAcc += dt * animSpeedPerSec();
+  const n = Math.floor(animAcc);
+  if (n > 0) {
+    animAcc -= n;
+    advanceAnim(Math.min(n, anim.total - anim.step));
+    draw();
+  }
+  if (anim.step >= anim.total) finishAnim();
+  else scheduleAnimTick();
+}
+
+function paintAnimBar() {
+  $("anim-bar").hidden = !(S.routes && anim.route >= 0);
+  if (anim.route < 0) return;
+  $("anim-play").textContent = anim.playing ? "\u23F8" : "\u25B6";
+  $("anim-progress").textContent = anim.total ? `${anim.step} / ${anim.total}` : "";
+}
+
+$("show-anim").onchange = () => {
+  if (!$("show-anim").checked) stopAnim();
+  drawResults(); // (re)build rows with/without the play buttons
+  draw();
+};
+$("anim-play").onclick = () => {
+  if (anim.route < 0 || anim.exporting) return;
+  if (anim.playing) pauseAnim();
+  else if (anim.step >= anim.total) startAnim(anim.route); // replay from the top
+  else { anim.playing = true; animLast = 0; scheduleAnimTick(); }
+};
+$("anim-restart").onclick = () => { if (anim.route >= 0 && !anim.exporting) startAnim(anim.route); };
+$("anim-reset").onclick = () => {
+  stopAnim(); // stops playback/recording and clears the explored overlay
+  anim.solo = false;
+  $("anim-solo").checked = false;
+  S.hidden.clear(); // every route visible again
+  drawResults(); // refresh the per-route checkboxes in the table
+  draw();
+};
+$("anim-speed").onchange = (e) => {
+  anim.speed = e.target.value;
+  $("anim-duration").hidden = anim.speed !== "custom";
+};
+$("anim-solo").onchange = (e) => { anim.solo = e.target.checked; draw(); };
+
+$("anim-export").onclick = () => {
+  if (anim.route < 0) return toast("play a route first", "err");
+  if (anim.exporting) return; // one recording at a time
+  if (typeof canvas.captureStream !== "function" || !window.MediaRecorder) {
+    return toast("video export needs MediaRecorder + captureStream (Chrome/Edge/Firefox)", "err");
+  }
+  const mime = ["video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm"].find((t) =>
+    MediaRecorder.isTypeSupported(t),
+  );
+  if (!mime) return toast("no supported video codec in this browser", "err");
+  const i = anim.route;
+  anim.exporting = true; // solo: draw() hides the other routes for the whole recording
+  startAnim(i); // restart at the selected speed; its draw() now paints the solo state
+  anim.stream = canvas.captureStream(30); // kept so the end-hold can requestFrame()
+  const rec = new MediaRecorder(anim.stream, { mimeType: mime, videoBitsPerSecond: 8_000_000 });
+  const chunks = [];
+  rec.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
+  rec.onstop = () => {
+    anim.exporting = false;
+    if (anim.stream) { for (const t of anim.stream.getTracks()) t.stop(); anim.stream = null; }
+    const blob = new Blob(chunks, { type: "video/webm" });
+    const name = `${S.mapCode}_${S.routes.routes[i].algorithm}_search.webm`;
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    toast(`saved ${name} (${(blob.size / 1e6).toFixed(1)} MB)`, "ok");
+    draw(); // refresh the view now that exporting (and its forced solo) is over
+  };
+  anim.recorder = rec;
+  setStatus("recording search animation…");
+  rec.start(250);
+};
 
 // ---------------------------------------------------------------------------
 // save + download
@@ -841,37 +1176,64 @@ $("download-json").onclick = () => {
 
 const themeAudio = $("theme-audio");
 const themeBtn = $("theme-toggle");
+const themePanel = $("theme-player");
+const themePlay = $("theme-play");
+const themeSeek = $("theme-seek");
+const themeTime = $("theme-time");
 let themeOk = true;
+
+function fmtTime(s) {
+  if (!Number.isFinite(s)) return "0:00";
+  const m = Math.floor(s / 60);
+  return `${m}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+}
 
 function paintTheme() {
   themeBtn.classList.toggle("on", !themeAudio.paused && themeOk);
-  themeBtn.disabled = !themeOk;
+  themePlay.textContent = themeAudio.paused ? "\u25B6" : "\u23F8";
+  themeTime.textContent = `${fmtTime(themeAudio.currentTime)} / ${fmtTime(themeAudio.duration)}`;
 }
 
-function startTheme() {
-  if (themeOk) themeAudio.play().catch(() => {}); // autoplay may be blocked; a gesture retries
+function paintSeek() {
+  if (themeAudio.duration > 0) {
+    themeSeek.value = String((themeAudio.currentTime / themeAudio.duration) * 100);
+  }
 }
 
-themeBtn.onclick = () => {
-  if (themeAudio.paused) startTheme();
+// The ♫ button opens/closes the player dropdown; a click outside closes it.
+// No autoplay — playback only starts from the play button.
+themeBtn.onclick = (e) => {
+  e.stopPropagation();
+  themePanel.hidden = !themePanel.hidden;
+};
+document.addEventListener("click", (e) => {
+  if (!themePanel.hidden && !themePanel.contains(e.target)) themePanel.hidden = true;
+});
+
+themePlay.onclick = () => {
+  if (themeOk && themeAudio.paused) themeAudio.play().catch(() => {});
   else themeAudio.pause();
 };
+
+let seeking = false; // don't let timeupdate fight the slider while dragging
+themeSeek.addEventListener("input", () => {
+  seeking = true;
+  if (themeAudio.duration > 0) {
+    themeAudio.currentTime = (parseFloat(themeSeek.value) / 100) * themeAudio.duration;
+  }
+});
+themeSeek.addEventListener("change", () => { seeking = false; });
+
 themeAudio.addEventListener("play", paintTheme);
 themeAudio.addEventListener("pause", paintTheme);
-themeAudio.addEventListener("error", () => { themeOk = false; paintTheme(); }); // file missing: disable
-
-// Browsers block audio that starts without a user gesture: try autoplay, and
-// if that is refused, start on the first click/keypress anywhere (a press of
-// the toggle button itself is left to its own click handler).
-startTheme();
-const armThemeGesture = (e) => {
-  if (e.target === themeBtn) return;
-  startTheme();
-  window.removeEventListener("pointerdown", armThemeGesture);
-  window.removeEventListener("keydown", armThemeGesture);
-};
-window.addEventListener("pointerdown", armThemeGesture);
-window.addEventListener("keydown", armThemeGesture);
+themeAudio.addEventListener("loadedmetadata", paintTheme);
+themeAudio.addEventListener("timeupdate", () => { if (!seeking) paintSeek(); paintTheme(); });
+themeAudio.addEventListener("error", () => { // file missing: disable the controls
+  themeOk = false;
+  themePlay.disabled = true;
+  themeSeek.disabled = true;
+  themeTime.textContent = "track missing";
+});
 paintTheme();
 
 // ---------------------------------------------------------------------------

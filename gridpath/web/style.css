@@ -57,13 +57,44 @@ html, body {
 }
 #status.err { color: var(--danger); }
 
+#theme-wrap { position: relative; margin-left: 10px; }
 #theme-toggle {
-  margin-left: 10px;
   line-height: 24px;
   padding: 0 9px;
   font-size: 15px;
 }
 #theme-toggle.on { color: var(--accent); border-color: var(--accent); }
+
+#theme-player {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  width: 240px;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 10px 12px 9px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5);
+  z-index: 20;
+}
+.theme-title {
+  color: var(--dim);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  margin-bottom: 8px;
+}
+.theme-row { display: flex; align-items: center; gap: 8px; }
+#theme-play { flex: 0 0 auto; width: 32px; height: 26px; padding: 0; font-size: 12px; line-height: 1; }
+#theme-seek { flex: 1; min-width: 0; accent-color: var(--accent); }
+.theme-time {
+  color: var(--dim);
+  font-family: var(--mono);
+  font-size: 11.5px;
+  margin-top: 6px;
+  text-align: right;
+}
 
 /* -- browse view ------------------------------------------------------------ */
 
@@ -252,6 +283,22 @@ button:disabled:hover { border-color: var(--line); }
 #results-table .best { font-weight: 700; color: var(--accent); }
 #results-table .fail { color: var(--danger); }
 #results-table .err-cell { color: var(--dim); font-size: 11.5px; max-width: 130px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* -- search animation playback bar ------------------------------------------- */
+
+#anim-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+/* display:flex above would otherwise override the UA [hidden] rule. */
+#anim-bar[hidden] { display: none; }
+#anim-play, #anim-restart, #anim-reset { padding: 0 10px; line-height: 24px; font-size: 12px; }
+#anim-speed { max-width: 112px; }
+#anim-duration { width: 58px; }
+#anim-progress {
+  color: var(--dim);
+  font-family: var(--mono);
+  font-size: 12px;
+  margin-left: auto;
+  white-space: nowrap;
+}
 
 /* -- toast ------------------------------------------------------------------- */
 

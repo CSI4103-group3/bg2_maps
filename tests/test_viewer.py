@@ -183,6 +183,30 @@ def test_api_search_blocker_on_goal_fails(state: ViewerState) -> None:
     assert "not walkable" in (r["error"] or "")
 
 
+def test_api_search_expansion_log(state: ViewerState) -> None:
+    doc = api_search(
+        state,
+        {
+            "code": "TT0001",
+            "start": [0, 0],
+            "goal": [4, 0],
+            "algorithms": ["astar"],
+            "connectivity": 4,
+            "expansion": True,
+        },
+    )
+    r = doc["routes"][0]
+    assert r["success"] is True
+    assert len(r["expansion"]) == r["nodes_expanded"]
+    assert r["expansion"][0] == [0, 0]
+    assert r["expansion"][-1] == [4, 0]
+    # Without the flag the response stays light (no expansion log).
+    doc = api_search(
+        state, {"code": "TT0001", "start": [0, 0], "goal": [4, 0], "algorithms": ["astar"]}
+    )
+    assert "expansion" not in doc["routes"][0]
+
+
 def test_api_autopick_fills_missing_endpoint(state: ViewerState) -> None:
     doc = api_autopick(state, {"code": "TT0001", "goal": [4, 0], "connectivity": 4})
     assert doc["start"] == [0, 0]
@@ -317,3 +341,22 @@ def test_http_theme_audio(server_url: str) -> None:
     assert status == 200
     assert body[:3] == b"ID3"
     assert body == theme.read_bytes()
+
+
+def test_http_range_requests(server_url: str) -> None:
+    # The browser seeks audio with Range requests; without a 206 path every
+    # seek restarts the track from byte 0.
+    theme = Path(__file__).resolve().parents[1] / "media" / "audio" / "shadows_of_amn_theme.mp3"
+    assert theme.is_file()
+    full = theme.read_bytes()
+    req = urllib.request.Request(f"{server_url}/theme.mp3", headers={"Range": "bytes=100-199"})
+    with urllib.request.urlopen(req) as res:
+        assert res.status == 206
+        assert res.headers["Content-Range"] == f"bytes 100-199/{len(full)}"
+        body = res.read()
+    assert body == full[100:200]
+    req = urllib.request.Request(f"{server_url}/theme.mp3", headers={"Range": "bytes=100-"})
+    with urllib.request.urlopen(req) as res:
+        assert res.status == 206
+        body = res.read()
+    assert body == full[100:]
